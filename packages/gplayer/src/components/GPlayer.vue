@@ -1,23 +1,44 @@
 <script setup lang="ts">
-import type { Ref } from 'vue'
 import type {
+  GPlayerExposedState,
   Quality,
   Subtitle,
   SubtitleLoader,
   VideoInfo,
   VideoSubtitle,
 } from '../types'
-import { useMouseInElement } from '@vueuse/core'
+// AI modified: named imports keep each player control tied to a single Lucide glyph.
+import {
+  Captions,
+  CaptionsOff,
+  CircleAlert,
+  CirclePlay,
+  LoaderCircle,
+  Maximize,
+  Minimize,
+  Pause,
+  PictureInPicture,
+  Play,
+  SkipBack,
+  SkipForward,
+  SquareArrowUpLeftExit,
+  Volume1,
+  Volume2,
+  VolumeX,
+} from '@lucide/vue'
+import { useElementSize, useMouseInElement } from '@vueuse/core'
 import {
   computed,
   onBeforeUnmount,
-  onMounted,
+  readonly,
   ref,
+  shallowRef,
   useTemplateRef,
   watch,
 } from 'vue'
 import { useCurrentLyric } from '../composables/useCurrentLyric'
 import { GuoPlayer } from '../composables/usePlayer'
+import { formatTime } from '../utils/playback-time'
 
 interface Props {
   videoList?: VideoInfo[]
@@ -34,6 +55,8 @@ interface Props {
 
 const props = withDefaults(defineProps<Props>(), {
   videoList: () => [],
+  // AI modified: distinguish an omitted controls prop from an explicit false.
+  controls: undefined,
   conterols: true,
   muted: true,
   autoplay: false,
@@ -46,32 +69,32 @@ const props = withDefaults(defineProps<Props>(), {
 const videoRef = useTemplateRef<HTMLVideoElement>('video')
 const playerRef = useTemplateRef<HTMLDivElement>('guoPlayer')
 const progressRef = useTemplateRef<HTMLDivElement>('progressRef')
-const thumbRef = useTemplateRef<HTMLDivElement>('thumbRef')
-const subtitlesRef = useTemplateRef<HTMLDivElement>('subtitlesRef')
+const { width: playerWidth } = useElementSize(playerRef)
+const { isOutside } = useMouseInElement(playerRef)
 
-const media: Ref<GuoPlayer | null> = ref(null)
+const media = shallowRef<GuoPlayer | null>(null)
 const index = ref(0)
 const currentVideo = ref<VideoInfo | null>(null)
-const initVolume = ref(props.volume)
 const isShowSubtitles = ref(false)
 const doubleSubtitle = ref(false)
 const primarySubtitle = ref<Subtitle | null>(null)
 const secondarySubtitle = ref<Subtitle | null>(null)
 const mouseInVideo = ref(false)
-const isDraggingProgress = ref(false)
+const hasKeyboardFocus = ref(false)
+const draggedProgress = ref<number | null>(null)
 
-let subtitleList: Subtitle[] = []
+let subtitlesByLanguage = new Map<string, Promise<Subtitle>>()
+const selectedLanguages = { primary: '', secondary: '' }
 let clickTimer: ReturnType<typeof setTimeout> | null = null
-let mouseInTimer: ReturnType<typeof setTimeout> | null = null
-let resizeObserver: ResizeObserver | null = null
-let stopMouseTracking: (() => void) | undefined
-let isMounted = false
 
-const controlsVisible = computed(() => props.controls ?? props.conterols)
+const controlsEnabled = computed(() => props.controls ?? props.conterols)
+const controlsVisible = computed(() =>
+  !!currentVideo.value && controlsEnabled.value && (mouseInVideo.value || hasKeyboardFocus.value),
+)
 const paused = computed(() => media.value?.state.paused ?? true)
 const canplay = computed(() => media.value?.state.canplay ?? false)
 const loaded = computed(() => media.value?.state.loaded ?? false)
-const videoMuted = computed(() => media.value?.state.options?.muted ?? false)
+const videoMuted = computed(() => media.value?.state.options.muted ?? props.muted)
 const playPercentage = computed(() => media.value?.state.playPercentage ?? 0)
 const bufferPercentage = computed(
   () => media.value?.state.bufferPercentage ?? 0,
@@ -84,71 +107,37 @@ const isPictureInPicture = computed(
 )
 const error = computed(() => media.value?.state.error ?? false)
 const qualityList = computed(() => media.value?.state.qualityList ?? [])
-const currentQuality = computed(() => media.value?.state.currentQuality)
-const volumeLabel = computed(() => {
-  if (videoMuted.value || initVolume.value === 0)
-    return 'Mute'
-  if (initVolume.value <= 0.5)
-    return 'Vol'
-  return 'Vol+'
-})
+const currentQuality = computed(() => media.value?.state.currentQuality ?? null)
+const volume = computed(() => media.value?.state.volume ?? props.volume)
+const subtitleFontSize = computed(() => Math.min(30, 10 + playerWidth.value * 0.01))
+const thumbPercentage = computed(() => Math.min(1, Math.max(0, draggedProgress.value ?? playPercentage.value)))
+const currentTime = computed(() => media.value?.state.currentTime ?? 0)
+const duration = computed(() => media.value?.state.duration ?? 0)
 const currentSubtitleText = computed(() =>
   useCurrentLyric(
     primarySubtitle.value?.body ?? [],
-    media.value?.state.currentTime ?? 0,
+    currentTime.value,
   ),
 )
 const secondarySubtitleText = computed(() =>
   useCurrentLyric(
     secondarySubtitle.value?.body ?? [],
-    media.value?.state.currentTime ?? 0,
+    currentTime.value,
   ),
 )
-const currentTime = computed(() =>
-  formatTime(media.value?.state.currentTime ?? 0),
-)
-const duration = computed(() => formatTime(media.value?.state.duration ?? 0))
 
-function formatTime(time: number) {
-  if (!Number.isFinite(time) || time <= 0)
-    return '00:00'
-
-  const totalSeconds = Math.floor(time / 1000)
-  const minutes = Math.floor(totalSeconds / 60)
-  const seconds = totalSeconds % 60
-
-  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
+function onControlsFocus(event: FocusEvent) {
+  hasKeyboardFocus.value = event.target instanceof HTMLElement && event.target.matches(':focus-visible')
 }
 
 function resetSubtitleState() {
-  subtitleList = []
+  subtitlesByLanguage = new Map()
+  selectedLanguages.primary = ''
+  selectedLanguages.secondary = ''
   primarySubtitle.value = null
   secondarySubtitle.value = null
   isShowSubtitles.value = false
   doubleSubtitle.value = false
-}
-
-function resetProgressThumb() {
-  if (thumbRef.value) {
-    thumbRef.value.style.left = '0%'
-  }
-}
-
-function createPlayer(video: VideoInfo) {
-  if (!isMounted || !videoRef.value)
-    return
-
-  media.value?.destroy()
-  media.value = new GuoPlayer(videoRef.value, video.url, video.type, {
-    autoplay: props.autoplay,
-    muted: props.muted,
-    loop: props.loop,
-    preload: props.preload,
-  })
-  media.value.volumeChange(initVolume.value)
-  if (props.muted) {
-    media.value.toggleMuted()
-  }
 }
 
 function changeVideo(nextIndex: number) {
@@ -157,43 +146,43 @@ function changeVideo(nextIndex: number) {
     return
 
   index.value = nextIndex
-  resetProgressThumb()
-  resetSubtitleState()
   currentVideo.value = nextVideo
 }
 
-function back(event?: PointerEvent) {
-  event?.stopPropagation()
+function back() {
   if (props.videoList.length <= 1)
     return
 
   changeVideo(index.value <= 0 ? props.videoList.length - 1 : index.value - 1)
 }
 
-function forward(event?: PointerEvent) {
-  event?.stopPropagation()
+function forward() {
   if (props.videoList.length <= 1)
     return
 
   changeVideo(index.value >= props.videoList.length - 1 ? 0 : index.value + 1)
 }
 
-function playOrPause(event: PointerEvent) {
-  event.stopPropagation()
-  if (event.detail >= 2)
-    return
-
-  clickTimer = setTimeout(() => {
-    if (!media.value)
-      return
-
-    if (paused.value)
-      media.value.play()
-    else
-      media.value.pause()
-
+function cancelVideoClick() {
+  if (clickTimer !== null) {
+    clearTimeout(clickTimer)
     clickTimer = null
-  }, 200)
+  }
+}
+
+function togglePlay() {
+  cancelVideoClick()
+  if (paused.value)
+    media.value?.play()
+  else
+    media.value?.pause()
+}
+
+// AI modified: only the video surface waits for a possible double-click.
+function onVideoClick(event: MouseEvent) {
+  cancelVideoClick()
+  if (event.detail < 2)
+    clickTimer = setTimeout(togglePlay, 200)
 }
 
 function volumeChange(event: Event) {
@@ -204,60 +193,45 @@ function volumeChange(event: Event) {
     return
 
   media.value.volumeChange(nextVolume)
-  initVolume.value = nextVolume
+}
+
+function pointerProgress(event: PointerEvent) {
+  const bounds = progressRef.value?.getBoundingClientRect()
+  if (!bounds?.width)
+    return 0
+  return Math.min(1, Math.max(0, (event.clientX - bounds.left) / bounds.width))
 }
 
 function onBarPointStart(event: PointerEvent) {
+  if (!event.isPrimary)
+    return
+
   event.preventDefault()
-  event.stopPropagation()
-  isDraggingProgress.value = true
-  thumbRef.value?.setPointerCapture(event.pointerId)
+  const thumb = event.currentTarget as HTMLElement
+  thumb.setPointerCapture(event.pointerId)
+  draggedProgress.value = pointerProgress(event)
 }
 
 function onBarPointMove(event: PointerEvent) {
-  event.stopPropagation()
-  if (!isDraggingProgress.value || !progressRef.value || !thumbRef.value)
-    return
-
-  const rect = progressRef.value.getBoundingClientRect()
-  const rightEdge = progressRef.value.offsetWidth - thumbRef.value.offsetWidth
-  const newLeft = Math.min(Math.max(event.clientX - rect.left, 0), rightEdge)
-  const percentage = newLeft / progressRef.value.offsetWidth
-
-  thumbRef.value.style.left = `${percentage * 100}%`
+  if (event.isPrimary && draggedProgress.value !== null)
+    draggedProgress.value = pointerProgress(event)
 }
 
 function onBarPointEnd(event: PointerEvent) {
-  event.stopPropagation()
-  isDraggingProgress.value = false
-  if (!media.value || !thumbRef.value)
-    return
-
-  const percentage = Number(thumbRef.value.style.left.split('%')[0]) / 100
-  media.value.timeChange(percentage * media.value.state.duration)
+  if (event.isPrimary && draggedProgress.value !== null) {
+    changeTime(event)
+    draggedProgress.value = null
+  }
 }
 
 function changeTime(event: PointerEvent) {
-  event.preventDefault()
-  event.stopPropagation()
-  if (!media.value || !progressRef.value || !thumbRef.value)
-    return
-
-  const rect = progressRef.value.getBoundingClientRect()
-  const x = event.clientX - rect.left
-  const percentage = Math.min(Math.max(x / progressRef.value.offsetWidth, 0), 1)
-
-  media.value.timeChange(percentage * media.value.state.duration)
-  thumbRef.value.style.left = `${percentage * 100}%`
+  const player = media.value
+  if (player && Number.isFinite(player.state.duration) && player.state.duration > 0)
+    player.timeChange(pointerProgress(event) * player.state.duration)
 }
 
-function toggleFullscreen(event: MouseEvent | PointerEvent) {
-  if (clickTimer) {
-    clearTimeout(clickTimer)
-    clickTimer = null
-  }
-  event.stopPropagation()
-
+function toggleFullscreen() {
+  cancelVideoClick()
   if (!media.value || !playerRef.value)
     return
 
@@ -281,75 +255,60 @@ function toggleQuality(item: Quality) {
   media.value?.toggleQuality(item)
 }
 
-function adjustFontSize() {
-  if (!playerRef.value || !subtitlesRef.value)
+function toggleSubtitlesVisible(isShown: boolean) {
+  const subtitles = currentVideo.value?.subtitles
+  if (!subtitles?.length)
     return
 
-  const baseSize = 10
-  const nextSize = Math.max(
-    baseSize,
-    Math.min(baseSize + playerRef.value.clientWidth * 0.01, baseSize * 3),
-  )
+  isShowSubtitles.value = isShown
+  if (!isShown)
+    return
 
-  subtitlesRef.value.style.fontSize = `${nextSize}px`
+  const primary = subtitles.find(track => track.lang === selectedLanguages.primary) ?? subtitles[0]
+  if (primary)
+    void toggleSubtitles(primary, 'primary')
+  const secondary = subtitles.find(track => track.lang === selectedLanguages.secondary) ?? subtitles[1]
+  if (doubleSubtitle.value && secondary)
+    void toggleSubtitles(secondary, 'secondary')
 }
 
-async function toggleSubtitlesVisible(isShow: boolean) {
-  if (!currentVideo.value?.subtitles.length)
-    return
-
-  isShowSubtitles.value = isShow
-  if (!isShowSubtitles.value)
-    return
-
-  await toggleSubtitles(currentVideo.value.subtitles[0]!, 'primary')
-  if (doubleSubtitle.value && currentVideo.value.subtitles[1]) {
-    await toggleSubtitles(currentVideo.value.subtitles[1], 'secondary')
+function toggleDoubleSubtitle(event: Event) {
+  doubleSubtitle.value = (event.target as HTMLInputElement).checked
+  const secondary = currentVideo.value?.subtitles[1]
+  if (doubleSubtitle.value && isShowSubtitles.value && secondary) {
+    void toggleSubtitles(secondary, 'secondary')
   }
-}
-
-async function toggleDoubleSubtitle() {
-  doubleSubtitle.value = !doubleSubtitle.value
-  if (
-    doubleSubtitle.value
-    && isShowSubtitles.value
-    && currentVideo.value?.subtitles[1]
-  ) {
-    await toggleSubtitles(currentVideo.value.subtitles[1], 'secondary')
-  }
-
-  if (!doubleSubtitle.value) {
+  else {
+    selectedLanguages.secondary = ''
     secondarySubtitle.value = null
   }
 }
 
-async function toggleSubtitles(item: VideoSubtitle, type: 'primary' | 'secondary') {
+async function toggleSubtitles(track: VideoSubtitle, column: 'primary' | 'secondary') {
   if (!currentVideo.value)
     return
-
-  await getLyric(item.lang, currentVideo.value.name)
-  const lyricObj = subtitleList.find(lyric => lyric.lang === item.lang) ?? null
-
-  if (type === 'primary')
-    primarySubtitle.value = lyricObj
-  else
-    secondarySubtitle.value = lyricObj
-}
-
-async function getLyric(lang: string, name: string) {
-  if (subtitleList.find(item => item.lang === lang))
-    return
-
   if (!props.subtitleLoader) {
-    console.warn(
-      '[GVideo] subtitleLoader prop is not provided; subtitles cannot be loaded.',
-    )
+    console.warn('[GVideo] subtitleLoader prop is required to load subtitles.')
     return
   }
 
-  const subtitleData = await props.subtitleLoader(lang, name)
-  if (subtitleData) {
-    subtitleList.push(subtitleData)
+  // AI modified: late subtitle loads belong to the video and selection that requested them.
+  selectedLanguages[column] = track.lang
+  const cache = subtitlesByLanguage
+  try {
+    const request = cache.get(track.lang) ?? props.subtitleLoader(track.lang, currentVideo.value.name)
+    cache.set(track.lang, request)
+    const subtitle = await request
+    if (cache !== subtitlesByLanguage || selectedLanguages[column] !== track.lang)
+      return
+    if (column === 'primary')
+      primarySubtitle.value = subtitle
+    else
+      secondarySubtitle.value = subtitle
+  }
+  catch (error) {
+    cache.delete(track.lang)
+    console.warn('[GVideo] Could not load subtitles:', error)
   }
 }
 
@@ -363,10 +322,6 @@ watch(
     if (!list.length) {
       index.value = 0
       currentVideo.value = null
-      media.value?.destroy()
-      media.value = null
-      resetSubtitleState()
-      resetProgressThumb()
       return
     }
 
@@ -375,95 +330,89 @@ watch(
       : -1
 
     if (currentIndex >= 0) {
-      index.value = currentIndex
+      changeVideo(currentIndex)
       return
     }
 
     changeVideo(Math.min(index.value, list.length - 1))
   },
-  { immediate: true },
+  { immediate: true, deep: 1 },
 )
 
-watch(currentVideo, (video, oldVideo) => {
-  if (!video)
-    return
-
-  if (!media.value) {
-    createPlayer(video)
-    return
-  }
-
-  if (!oldVideo || video.url !== oldVideo.url || video.type !== oldVideo.type) {
-    media.value.src(video.url, video.type)
-  }
-})
-
+// AI modified: wait for the conditional video element when a playlist arrives asynchronously.
 watch(
-  () => media.value?.state.currentTime,
-  () => {
-    if (!media.value || !thumbRef.value || isDraggingProgress.value)
+  [videoRef, () => currentVideo.value?.url, () => currentVideo.value?.type],
+  ([element, url, type]) => {
+    resetSubtitleState()
+    draggedProgress.value = null
+    cancelVideoClick()
+    if (!element || !url || !type) {
+      media.value?.destroy()
+      media.value = null
       return
-
-    const duration = media.value.state.duration
-    const percentage = duration ? media.value.state.currentTime / duration : 0
-    thumbRef.value.style.left = `${Math.min(Math.max(percentage, 0), 1) * 100}%`
+    }
+    if (media.value) {
+      media.value.src(url, type)
+      return
+    }
+    media.value = new GuoPlayer(element, url, type, {
+      autoplay: props.autoplay,
+      loop: props.loop,
+      muted: props.muted,
+      preload: props.preload,
+      volume: props.volume,
+    })
   },
+  { flush: 'post' },
 )
 
-onMounted(() => {
-  isMounted = true
-
-  if (videoRef.value) {
-    const mouse = useMouseInElement(videoRef)
-    stopMouseTracking = mouse.stop
-    watch(
-      mouse.isOutside,
-      (isOutside) => {
-        if (!isOutside) {
-          mouseInVideo.value = true
-          if (mouseInTimer) {
-            clearTimeout(mouseInTimer)
-            mouseInTimer = null
-          }
-          return
-        }
-
-        mouseInTimer = setTimeout(() => {
-          mouseInVideo.value = false
-        }, 1500)
-      },
-      { immediate: true },
-    )
+watch(isOutside, (outside, _, onCleanup) => {
+  if (!outside) {
+    mouseInVideo.value = true
+    return
   }
-
-  if (playerRef.value) {
-    resizeObserver = new ResizeObserver(adjustFontSize)
-    resizeObserver.observe(playerRef.value)
-  }
-
-  if (currentVideo.value) {
-    createPlayer(currentVideo.value)
-  }
+  const hideTimer = setTimeout(() => {
+    mouseInVideo.value = false
+  }, 1500)
+  onCleanup(() => clearTimeout(hideTimer))
 })
 
 onBeforeUnmount(() => {
+  cancelVideoClick()
   media.value?.destroy()
-  stopMouseTracking?.()
-  resizeObserver?.disconnect()
-
-  if (clickTimer) {
-    clearTimeout(clickTimer)
-  }
-  if (mouseInTimer) {
-    clearTimeout(mouseInTimer)
-  }
 })
+
+// AI modified: keep one live view so consumers can retain a reference to state.
+const state: GPlayerExposedState = readonly({
+  mouseInElement: computed(() => !isOutside.value),
+  mouseInVideo,
+  controlsVisible,
+  canplay,
+  paused,
+  currentTime,
+  duration,
+  bufferPercentage,
+  playPercentage,
+  currentQuality,
+  isFullscreen,
+  isPictureInPicture,
+  volume,
+  isShowSubtitles,
+  doubleSubtitle,
+  muted: videoMuted,
+  get preload() { return props.preload },
+  get autoplay() { return props.autoplay },
+  currentVideo,
+  index,
+})
+
+defineExpose({ state, togglePlay, back, forward })
 </script>
 
 <template>
   <div ref="guoPlayer" class="guo-player">
     <div v-if="!currentVideo" class="guo-empty">
-      No video source
+      暂无视频源
     </div>
 
     <template v-else>
@@ -474,30 +423,30 @@ onBeforeUnmount(() => {
         :preload="props.preload"
         :loop="props.loop"
         :muted="props.muted"
-        @pointerdown.capture="playOrPause"
-        @dblclick.capture="toggleFullscreen"
+        @click="onVideoClick"
+        @dblclick="toggleFullscreen"
       />
 
       <button
-        v-show="loaded"
+        v-show="canplay && loaded && !error"
         type="button"
         class="guo-poster"
-        aria-label="Play video"
-        @pointerdown="playOrPause"
+        aria-label="播放视频"
+        @click.stop="togglePlay"
       >
-        <span class="guo-poster-icon">Play</span>
+        <CirclePlay class="guo-poster-icon" aria-hidden="true" />
       </button>
 
-      <div v-show="!canplay" class="guo-loading" aria-live="polite">
-        <span class="guo-loading-icon">Load</span>
+      <div v-show="!canplay && !error" class="guo-loading" aria-live="polite">
+        <LoaderCircle class="guo-loading-icon" role="img" aria-label="正在加载" />
       </div>
 
       <div v-show="error" class="guo-error" aria-live="assertive">
-        <span class="guo-error-icon">Error</span>
+        <CircleAlert class="guo-error-icon" role="img" aria-label="视频加载失败" />
       </div>
 
       <div class="guo-bottom">
-        <div v-if="isShowSubtitles" ref="subtitlesRef" class="guo-subtitles">
+        <div v-if="isShowSubtitles" class="guo-subtitles" :style="{ fontSize: `${subtitleFontSize}px` }">
           <div class="guo-subtitles-text-content">
             <div class="guo-subtitles-line">
               <span
@@ -519,51 +468,56 @@ onBeforeUnmount(() => {
         </div>
 
         <div
-          v-show="controlsVisible"
+          v-show="controlsEnabled"
           class="guo-controls"
-          :class="{ 'is-visible': mouseInVideo }"
+          :class="{ 'is-visible': controlsVisible }"
+          @focusin="onControlsFocus"
+          @focusout="hasKeyboardFocus = false"
+          @pointerdown.capture="hasKeyboardFocus = false"
         >
           <button
             v-show="props.videoList.length > 1"
             type="button"
             class="guo-control-button"
-            aria-label="Previous video"
-            @pointerdown.stop="back($event)"
+            aria-label="上一个视频"
+            @click.stop="back"
           >
-            Prev
+            <SkipBack aria-hidden="true" />
           </button>
 
           <button
             type="button"
             class="guo-control-button"
-            :aria-label="paused ? 'Play video' : 'Pause video'"
-            @pointerdown.stop="playOrPause"
+            :aria-label="paused ? '播放视频' : '暂停视频'"
+            @click.stop="togglePlay"
           >
-            {{ paused ? 'Play' : 'Pause' }}
+            <Play v-if="paused" aria-hidden="true" />
+            <Pause v-else aria-hidden="true" />
           </button>
 
           <button
             v-show="props.videoList.length > 1"
             type="button"
             class="guo-control-button"
-            aria-label="Next video"
-            @pointerdown.stop="forward($event)"
+            aria-label="下一个视频"
+            @click.stop="forward"
           >
-            Next
+            <SkipForward aria-hidden="true" />
           </button>
 
           <div class="guo-current-time">
-            {{ currentTime }}
+            {{ formatTime(currentTime) }}
           </div>
 
           <div class="guo-progress">
             <div ref="progressRef" class="guo-progress-bar">
               <div
-                ref="thumbRef"
                 class="guo-progress-thumb"
+                :style="{ left: `${thumbPercentage * 100}%` }"
                 @pointerdown.stop="onBarPointStart"
                 @pointermove.stop="onBarPointMove"
                 @pointerup.stop="onBarPointEnd"
+                @lostpointercapture="draggedProgress = null"
               />
               <div
                 class="guo-progress-bar-seek"
@@ -581,17 +535,20 @@ onBeforeUnmount(() => {
           </div>
 
           <div class="guo-time">
-            {{ duration }}
+            {{ formatTime(duration) }}
           </div>
 
           <div class="guo-volume">
             <button
               type="button"
               class="guo-control-button guo-volume-icon"
-              aria-label="Toggle mute"
+              :aria-label="videoMuted ? '取消静音' : '静音'"
+              :aria-pressed="videoMuted"
               @click.stop="toggleMute"
             >
-              {{ volumeLabel }}
+              <VolumeX v-if="videoMuted || volume === 0" aria-hidden="true" />
+              <Volume1 v-else-if="volume <= 0.5" aria-hidden="true" />
+              <Volume2 v-else aria-hidden="true" />
             </button>
             <div class="guo-volume-slider-wrap">
               <input
@@ -600,8 +557,8 @@ onBeforeUnmount(() => {
                 min="0"
                 max="1"
                 step="0.01"
-                :value="initVolume"
-                aria-label="Volume"
+                :value="volume"
+                aria-label="音量"
                 @input="volumeChange"
               >
             </div>
@@ -611,7 +568,7 @@ onBeforeUnmount(() => {
             <button
               type="button"
               class="guo-quality-current"
-              aria-label="Current quality"
+              aria-label="当前画质"
             >
               {{ currentQuality.label }}
             </button>
@@ -622,7 +579,7 @@ onBeforeUnmount(() => {
                 type="button"
                 class="guo-quality-item"
                 :class="{ 'is-active': currentQuality.label === item.label }"
-                @pointerdown.stop="toggleQuality(item)"
+                @click.stop="toggleQuality(item)"
               >
                 {{ item.label }}
               </button>
@@ -636,10 +593,12 @@ onBeforeUnmount(() => {
             <button
               type="button"
               class="guo-control-button"
+              aria-label="字幕"
               :aria-pressed="isShowSubtitles"
-              @pointerdown.stop="toggleSubtitlesVisible(!isShowSubtitles)"
+              @click.stop="toggleSubtitlesVisible(!isShowSubtitles)"
             >
-              CC
+              <Captions v-if="isShowSubtitles" aria-hidden="true" />
+              <CaptionsOff v-else aria-hidden="true" />
             </button>
 
             <div class="guo-subtitles-menu">
@@ -647,12 +606,13 @@ onBeforeUnmount(() => {
                 v-if="currentVideo.subtitles.length >= 2"
                 class="guo-double-subtitle-row"
               >
-                <span>Dual</span>
+                <span>双语字幕</span>
                 <label class="guo-toggle">
                   <input
                     type="checkbox"
+                    aria-label="双语字幕"
                     :checked="doubleSubtitle"
-                    @input="toggleDoubleSubtitle"
+                    @change="toggleDoubleSubtitle"
                   >
                   <span class="guo-toggle-track" />
                   <span class="guo-toggle-thumb" />
@@ -676,7 +636,7 @@ onBeforeUnmount(() => {
                       'is-removed': currentVideo.subtitles.length < 2,
                     }"
                   >
-                    Main
+                    主字幕
                   </div>
                   <button
                     v-for="item in currentVideo.subtitles"
@@ -684,7 +644,7 @@ onBeforeUnmount(() => {
                     type="button"
                     class="guo-subtitles-item"
                     :class="{ 'is-active': item.lang === primarySubtitle?.lang }"
-                    @pointerdown.stop="toggleSubtitles(item, 'primary')"
+                    @click.stop="toggleSubtitles(item, 'primary')"
                   >
                     {{ item.label }}
                   </button>
@@ -699,7 +659,7 @@ onBeforeUnmount(() => {
                 >
                   <div v-show="doubleSubtitle" class="guo-subtitles-col">
                     <div class="guo-subtitles-col-label">
-                      Second
+                      副字幕
                     </div>
                     <button
                       v-for="item in currentVideo.subtitles"
@@ -709,7 +669,7 @@ onBeforeUnmount(() => {
                       :class="{
                         'is-active': item.lang === secondarySubtitle?.lang,
                       }"
-                      @pointerdown.stop="toggleSubtitles(item, 'secondary')"
+                      @click.stop="toggleSubtitles(item, 'secondary')"
                     >
                       {{ item.label }}
                     </button>
@@ -722,19 +682,23 @@ onBeforeUnmount(() => {
           <button
             type="button"
             class="guo-control-button"
+            :aria-label="isPictureInPicture ? '退出画中画' : '画中画'"
             :aria-pressed="isPictureInPicture"
-            @pointerdown.stop="togglePictureInPicture"
+            @click.stop="togglePictureInPicture"
           >
-            PiP
+            <SquareArrowUpLeftExit v-if="isPictureInPicture" aria-hidden="true" />
+            <PictureInPicture v-else aria-hidden="true" />
           </button>
 
           <button
             type="button"
             class="guo-control-button"
+            :aria-label="isFullscreen ? '退出全屏' : '全屏'"
             :aria-pressed="isFullscreen"
-            @pointerdown.stop="toggleFullscreen"
+            @click.stop="toggleFullscreen"
           >
-            {{ isFullscreen ? 'Exit' : 'Full' }}
+            <Minimize v-if="isFullscreen" aria-hidden="true" />
+            <Maximize v-else aria-hidden="true" />
           </button>
         </div>
       </div>

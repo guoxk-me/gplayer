@@ -1,4 +1,5 @@
-import { convertSRTorLRCtoCustomJSON } from '@guoxk/gplayer'
+// AI modified: import the subtitle reader directly so Nitro only compiles server code.
+import { convertSRTorLRCtoCustomJSON } from '../../../../packages/gplayer/src/utils/lyric'
 
 export default defineEventHandler(async (event) => {
   try {

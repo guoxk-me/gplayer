@@ -1,24 +1,41 @@
 <script setup lang="ts">
-import type { Subtitle, SubtitleLoader, VideoInfo } from '@guoxk/gplayer'
+import type { GPlayerInstance, Subtitle, SubtitleLoader, VideoInfo } from '@guoxk/gplayer'
 import { GVideo } from '@guoxk/gplayer'
+import { formatTime } from '../../../../packages/gplayer/src/utils/playback-time'
 
 // -----------------------------------------------------------------------
 // Load video list from server
 // -----------------------------------------------------------------------
 const { data } = await useFetch<VideoInfo[]>('/api/video')
 const videoList = computed(() => data.value ?? [])
-const firstVideo = computed(() => videoList.value[0])
+const playerRef = useTemplateRef<GPlayerInstance>('playerRef')
 
-const demoStatus = computed(() => [
-  ['视频数量', String(videoList.value.length)],
-  ['控制栏显示', 'true'],
-  ['是否静音', 'false'],
-  ['预加载模式', 'auto'],
-  ['自动播放', 'false'],
-  ['字幕加载器', 'enabled'],
-  ['首个视频', firstVideo.value?.name ?? '-'],
-  ['首个格式', firstVideo.value?.type ?? '-'],
-])
+// AI modified: read the mounted player so the panel follows playback and user input.
+const demoStatus = computed(() => {
+  const state = playerRef.value?.state
+  if (!state)
+    return []
+
+  return [
+    ['鼠标是否在视频内', state.mouseInElement],
+    ['控制栏显示', state.controlsVisible],
+    ['是否可播放', state.canplay],
+    ['是否暂停', state.paused],
+    ['当前时长', formatTime(state.currentTime)],
+    ['完整时长', formatTime(state.duration)],
+    ['视频预加载百分比', `${Math.floor(state.bufferPercentage * 100)}%`],
+    ['视频进度百分比', `${Math.floor(state.playPercentage * 100)}%`],
+    ['当前画质', state.currentQuality?.label ?? '—'],
+    ['是否全屏', state.isFullscreen],
+    ['是否画中画', state.isPictureInPicture],
+    ['音量', state.volume],
+    ['字幕', state.isShowSubtitles],
+    ['双语字幕', state.doubleSubtitle],
+    ['是否静音', state.muted],
+    ['预加载模式', state.preload],
+    ['自动播放', state.autoplay],
+  ] as const
+})
 
 // -----------------------------------------------------------------------
 // SubtitleLoader — fetch subtitle JSON from the demo server API
@@ -74,8 +91,8 @@ async function uploadLyric() {
 </script>
 
 <template>
-  <div class="mx-auto mt-4 w-[800px]">
-    <div class="mb-3 grid grid-cols-4 gap-2 text-[0.8rem]">
+  <div class="mx-auto mt-4 w-full max-w-[800px]">
+    <div class="mb-3 grid grid-cols-2 gap-2 text-[0.8rem] sm:grid-cols-3">
       <div
         v-for="[label, value] in demoStatus"
         :key="label"
@@ -103,6 +120,7 @@ async function uploadLyric() {
 
     <ClientOnly>
       <GVideo
+        ref="playerRef"
         :video-list="videoList"
         :controls="true"
         :autoplay="false"

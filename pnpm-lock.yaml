@@ -21,6 +21,9 @@ catalogs:
     '@iconify-json/solar':
       specifier: ^1.2.5
       version: 1.2.5
+    '@lucide/vue':
+      specifier: ^1.85.0
+      version: 1.85.0
     '@nuxt/eslint':
       specifier: ^1.15.2
       version: 1.15.2
@@ -204,6 +207,10 @@ importers:
         version: 3.5.29(typescript@5.9.3)
 
   packages/gplayer:
+    dependencies:
+      '@lucide/vue':
+        specifier: 'catalog:'
+        version: 1.85.0(vue@3.5.29(typescript@5.9.3))
     devDependencies:
       '@vueuse/core':
         specifier: 'catalog:'
@@ -1286,6 +1293,11 @@ packages:
 
   '@kwsites/promise-deferred@1.1.1':
     resolution: {integrity: sha512-GaHYm+c0O9MjZRu0ongGBRbinu8gVAMd2UZjji6jVmqKtZluZnptXGWhz1E8j8D2HJ3f/yMxKAUC0b+57wncIw==}
+
+  '@lucide/vue@1.85.0':
+    resolution: {integrity: sha512-y8KW08BgJqxE0TZOWihjWB8Ku5M/m/Odto2q7rdhXsxb7OhJrMWkNKYcz3zb4xZE0S+U2cOHFwZ/NYER/W5Crg==}
+    peerDependencies:
+      vue: '>=3.0.1'
 
   '@mapbox/node-pre-gyp@2.0.3':
     resolution: {integrity: sha512-uwPAhccfFJlsfCxMYTwOdVfOz3xqyj8xYL3zJj8f0pb30tLohnnFPhLuqp4/qoEz8sNxe4SESZedcBojRefIzg==}
@@ -7895,6 +7907,10 @@ snapshots:
       - supports-color
 
   '@kwsites/promise-deferred@1.1.1': {}
+
+  '@lucide/vue@1.85.0(vue@3.5.29(typescript@5.9.3))':
+    dependencies:
+      vue: 3.5.29(typescript@5.9.3)
 
   '@mapbox/node-pre-gyp@2.0.3':
     dependencies:

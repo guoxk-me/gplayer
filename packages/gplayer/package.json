@@ -64,6 +64,9 @@
       "optional": true
     }
   },
+  "dependencies": {
+    "@lucide/vue": "catalog:"
+  },
   "devDependencies": {
     "@vueuse/core": "catalog:",
     "dashjs": "catalog:",

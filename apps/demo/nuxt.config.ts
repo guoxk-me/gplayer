@@ -1,6 +1,16 @@
-// https://nuxt.com/docs/api/configuration/nuxt-config
+import { fileURLToPath } from 'node:url'
+
 export default defineNuxtConfig({
   compatibilityDate: '2025-05-15',
+  // AI modified: keep the running dev server's manifest when nuxt prepare clears .nuxt.
+  $development: {
+    buildDir: '.cache/dev/.nuxt',
+  },
+  // AI modified: develop against matching player code and styles, even before a library build.
+  alias: {
+    '@guoxk/gplayer/style.css': fileURLToPath(new URL('../../packages/gplayer/src/styles/index.css', import.meta.url)),
+    '@guoxk/gplayer': fileURLToPath(new URL('../../packages/gplayer/src/index.ts', import.meta.url)),
+  },
   devtools: { enabled: true },
   app: {
     head: {
@@ -45,7 +55,6 @@ export default defineNuxtConfig({
       content: [
         './app/**/*.{vue,js,ts}',
         './server/**/*.{js,ts}',
-        '../../packages/gplayer/src/**/*.{vue,js,ts}',
       ],
     },
   },

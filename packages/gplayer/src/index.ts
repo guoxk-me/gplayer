@@ -40,6 +40,8 @@ export { GuoPlayer } from './composables/usePlayer'
 // Types
 // ---------------------------------------------------------------------------
 export type {
+  GPlayerExposedState,
+  GPlayerInstance,
   Lyric,
   Quality,
   Subtitle,

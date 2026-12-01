@@ -10,6 +10,7 @@
   --gplayer-primary: #6366f1;
   --gplayer-primary-light: #818cf8;
   --gplayer-primary-lighter: #c7d2fe;
+  --gplayer-bg-video: #000;
   --gplayer-bg-overlay: rgba(17, 24, 39, 0.5);
   --gplayer-bg-dark: rgba(17, 24, 39, 0.9);
   --gplayer-bg-subtitle: rgba(17, 24, 39, 0.6);
@@ -42,8 +43,10 @@
    -------------------------------------------------------------------------- */
 .guo-player {
   position: relative;
+  isolation: isolate;
+  container-type: inline-size;
   line-height: 1;
-  background: #000;
+  background: var(--gplayer-bg-video);
   overflow: hidden;
   /* Default size — the host element should set width / height */
   width: 100%;
@@ -68,8 +71,8 @@
   display: block;
   width: 100%;
   height: 100%;
-  background: #f3f4f6;
-  object-fit: fill;
+  background: var(--gplayer-bg-video);
+  object-fit: contain;
 }
 
 /* --------------------------------------------------------------------------
@@ -86,6 +89,8 @@
 }
 
 .guo-poster {
+  width: 100%;
+  height: 100%;
   border: 0;
   padding: 0;
 }
@@ -110,12 +115,21 @@
   animation: gplayer-spin 1s linear infinite;
 }
 
+.guo-poster-icon svg,
+.guo-loading-icon svg,
+.guo-error-icon svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
 /* --------------------------------------------------------------------------
    Subtitles
    -------------------------------------------------------------------------- */
 .guo-subtitles {
   margin: 0 auto 0.5rem;
   width: fit-content;
+  max-width: 100%;
   text-align: center;
   color: var(--gplayer-text);
 }
@@ -127,7 +141,7 @@
 }
 
 .guo-subtitles-line {
-  height: 2em;
+  min-height: 2em;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -162,9 +176,11 @@
   box-sizing: border-box;
   position: relative;
   z-index: var(--gplayer-z-controls);
+  pointer-events: auto;
 }
 
-.guo-controls.is-visible {
+.guo-controls.is-visible,
+.guo-controls:has(:focus-visible) {
   height: var(--gplayer-controls-height);
   overflow: visible;
   opacity: 1;
@@ -186,23 +202,21 @@
   display: block;
   width: 1.25rem;
   height: 1.25rem;
-  fill: currentColor;
 }
 
 .guo-control-button {
   display: inline-flex;
-  min-width: 2rem;
-  height: 1.5rem;
+  width: 1.75rem;
+  height: 1.75rem;
   align-items: center;
   justify-content: center;
   border: 0;
   border-radius: 2px;
-  padding: 0 0.375rem;
+  padding: 0;
   background: transparent;
   color: var(--gplayer-text);
   cursor: pointer;
   font: inherit;
-  font-size: 0.6875rem;
   line-height: 1;
   white-space: nowrap;
 }
@@ -234,6 +248,7 @@
 .guo-progress {
   display: flex;
   flex: 1;
+  min-width: 0;
   align-items: center;
   margin-right: 0.25rem;
 }
@@ -250,13 +265,15 @@
 .guo-progress-thumb {
   position: absolute;
   top: 50%;
+  left: 0;
   z-index: 30;
   width: var(--gplayer-thumb-size);
   height: var(--gplayer-thumb-size);
-  transform: translateY(-50%);
+  transform: translate(-50%, -50%);
   border-radius: 2px;
   background: var(--gplayer-primary);
   cursor: grab;
+  touch-action: none;
 }
 
 .guo-progress-thumb:active {
@@ -264,10 +281,11 @@
 }
 
 .guo-progress-bar-current {
-  position: relative;
+  position: absolute;
+  inset: 0 auto 0 0;
   z-index: 10;
   height: 100%;
-  border-radius: 9999px 0 0 9999px;
+  border-radius: inherit;
   background: var(--gplayer-primary);
   box-shadow: 0 20px 60px -10px var(--gplayer-primary);
   pointer-events: none;
@@ -275,9 +293,9 @@
 
 .guo-progress-bar-buffer {
   position: absolute;
-  top: 0;
+  inset: 0 auto 0 0;
   height: 100%;
-  border-radius: 9999px;
+  border-radius: inherit;
   background: var(--gplayer-primary-lighter);
   pointer-events: none;
 }
@@ -285,9 +303,8 @@
 /* click-to-seek transparent overlay sits on top */
 .guo-progress-bar-seek {
   position: absolute;
-  inset: 0;
+  inset: -0.375rem 0;
   z-index: 20;
-  height: 100%;
   border-radius: 9999px;
   background: transparent;
 }
@@ -304,28 +321,26 @@
 
 .guo-volume-icon {
   flex-shrink: 0;
-  padding-right: 0;
-  transition: padding-right 0.3s ease-in-out;
-}
-
-.guo-volume:hover .guo-volume-icon {
-  padding-right: 0.5rem;
 }
 
 .guo-volume-slider-wrap {
+  display: flex;
+  align-items: center;
+  height: var(--gplayer-controls-height);
   width: 0;
   overflow: hidden;
-  line-height: 10px;
   transition: width 0.3s ease-in-out;
-  box-shadow: none;
 }
 
-.guo-volume:hover .guo-volume-slider-wrap {
+.guo-volume:hover .guo-volume-slider-wrap,
+.guo-volume:has(:focus-visible) .guo-volume-slider-wrap {
   width: 6rem;
 }
 
 .guo-volume-bar {
   width: 100%;
+  min-width: 0;
+  margin: 0;
   cursor: pointer;
   appearance: none;
   -webkit-appearance: none;
@@ -333,8 +348,8 @@
   text-align: center;
 }
 
-.guo-volume-bar:focus {
-  outline: none;
+.guo-volume-bar:focus-visible {
+  outline: 2px solid var(--gplayer-primary-light);
 }
 
 .guo-volume-bar::-webkit-slider-runnable-track {
@@ -428,13 +443,16 @@
   padding: 0.25rem;
   line-height: 1;
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
   transition: opacity 0.3s;
   z-index: var(--gplayer-z-menu);
 }
 
-.guo-quality:hover .guo-quality-menu {
+.guo-quality:hover .guo-quality-menu,
+.guo-quality:has(:focus-visible) .guo-quality-menu {
   opacity: 1;
+  visibility: visible;
   pointer-events: auto;
 }
 
@@ -484,7 +502,8 @@
   min-width: 3.5rem;
 }
 
-.guo-subtitles-btn:hover .guo-subtitles-menu {
+.guo-subtitles-btn:hover .guo-subtitles-menu,
+.guo-subtitles-btn:has(:focus-visible) .guo-subtitles-menu {
   display: block;
 }
 
@@ -591,8 +610,14 @@
   background: #2563eb;
 }
 
+.guo-toggle input:focus-visible + .guo-toggle-track {
+  outline: 2px solid var(--gplayer-primary-light);
+  outline-offset: 2px;
+}
+
 .guo-toggle-thumb {
   position: absolute;
+  box-sizing: border-box;
   top: 0.0625rem;
   left: 0.0625rem;
   width: 0.625rem;
@@ -605,8 +630,7 @@
     border-color 0.2s;
 }
 
-.guo-toggle input:checked ~ .guo-toggle-thumb,
-.guo-toggle input:checked + .guo-toggle-track + .guo-toggle-thumb {
+.guo-toggle input:checked ~ .guo-toggle-thumb {
   transform: translateX(0.75rem);
   border-color: transparent;
 }
@@ -663,6 +687,37 @@
    -------------------------------------------------------------------------- */
 .guo-bottom {
   position: absolute;
-  bottom: 0;
-  width: 100%;
+  inset: auto 0 0;
+  z-index: var(--gplayer-z-controls);
+  /* AI modified: clicks through subtitle lines still reach the video. */
+  pointer-events: none;
+}
+
+/* AI modified: compact controls in narrow embeds keep the seek bar usable. */
+@container (max-width: 32rem) {
+  .guo-controls {
+    gap: 0.125rem;
+    padding: 0 0.25rem;
+  }
+
+  .guo-control-button {
+    width: 1.5rem;
+  }
+
+  .guo-volume {
+    height: var(--gplayer-controls-height);
+    overflow: visible;
+  }
+
+  .guo-volume-slider-wrap {
+    position: absolute;
+    bottom: 100%;
+    right: 0;
+    border-radius: 4px 4px 0 0;
+    background: var(--gplayer-bg-dark);
+  }
+
+  .guo-volume-bar {
+    margin-inline: 0.375rem;
+  }
 }
